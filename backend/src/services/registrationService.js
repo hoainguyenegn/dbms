@@ -60,10 +60,12 @@ export async function requestRegistration(pool, input, sendCode) {
   const code = String(randomInt(100000, 1000000));
 
   try {
+    await connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     await connection.beginTransaction();
     transactionOpen = true;
     await connection.execute(
-      'DELETE FROM registration_otps WHERE expires_at <= UTC_TIMESTAMP(3)',
+      'DELETE FROM registration_otps WHERE expires_at <= UTC_TIMESTAMP(3) AND (email = ? OR username = ?)',
+      [registration.email, registration.username],
     );
     const [pendingRows] = await connection.execute(
       `SELECT id, email, username,
@@ -134,6 +136,7 @@ export async function verifyRegistration(pool, input) {
   let user;
 
   try {
+    await connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     await connection.beginTransaction();
     transactionOpen = true;
     const [rows] = await connection.execute(

@@ -185,6 +185,7 @@ export async function createReservation(pool, redisClient, input, userId) {
   let cacheRows;
 
   try {
+    await connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     await connection.beginTransaction();
     transactionOpen = true;
     const [showingRows] = await connection.execute(
@@ -346,6 +347,7 @@ export async function releaseReservation(pool, redisClient, reservationId, userI
   let transactionOpen = false;
   let status;
   try {
+    await connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     await connection.beginTransaction();
     transactionOpen = true;
     await connection.execute('SELECT id FROM event_showings WHERE id = ? FOR UPDATE', [lookupRows[0].showing_id]);

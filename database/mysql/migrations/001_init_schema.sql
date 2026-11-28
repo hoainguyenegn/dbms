@@ -1,4 +1,6 @@
-CREATE TABLE users (
+SET NAMES utf8mb4;
+
+CREATE TABLE IF NOT EXISTS users (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   username VARCHAR(50) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
@@ -95,7 +97,7 @@ CREATE TABLE reservation_items (
     FOREIGN KEY (reservation_id, showing_id) REFERENCES reservations (id, showing_id) ON DELETE RESTRICT,
   CONSTRAINT fk_reservation_items_type_showing
     FOREIGN KEY (ticket_type_id, showing_id) REFERENCES ticket_types (id, showing_id) ON DELETE RESTRICT,
-  CONSTRAINT chk_reservation_items_quantity CHECK (quantity BETWEEN 1 AND 10)
+  CONSTRAINT chk_reservation_items_quantity CHECK (quantity BETWEEN 1 AND 6)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE bookings (
@@ -121,7 +123,11 @@ CREATE TABLE bookings (
   CONSTRAINT fk_bookings_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT,
   CONSTRAINT fk_bookings_showing FOREIGN KEY (showing_id) REFERENCES event_showings (id) ON DELETE RESTRICT,
   CONSTRAINT chk_bookings_status CHECK (status IN ('CONFIRMED', 'CANCELLED')),
-  CONSTRAINT chk_bookings_email_status CHECK (email_status IN ('PENDING', 'SENT', 'FAILED'))
+  CONSTRAINT chk_bookings_email_status CHECK (email_status IN ('PENDING', 'SENT', 'FAILED')),
+  CONSTRAINT chk_bookings_cancellation CHECK (
+    (status = 'CONFIRMED' AND cancelled_at IS NULL) OR
+    (status = 'CANCELLED' AND cancelled_at IS NOT NULL AND cancelled_at >= booked_at)
+  )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE booking_items (

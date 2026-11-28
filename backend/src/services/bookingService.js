@@ -84,6 +84,7 @@ export async function confirmReservation(pool, reservationId, userId) {
   let transactionOpen = false;
 
   try {
+    await connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     await connection.beginTransaction();
     transactionOpen = true;
 
@@ -243,6 +244,7 @@ export async function cancelBooking(pool, bookingCode, userId) {
   let transactionOpen = false;
 
   try {
+    await connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     await connection.beginTransaction();
     transactionOpen = true;
     const [rows] = await connection.execute(

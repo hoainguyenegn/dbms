@@ -27,6 +27,7 @@ function createPool({ capacityRows, existingReservation = null, existingItems = 
     async rollback() { calls.rollbacks += 1; },
     release() { calls.releases += 1; },
     async execute(sql) {
+      if (sql.startsWith('SET TRANSACTION ISOLATION LEVEL')) return [[], []];
       if (sql.includes('FROM event_showings s')) return [[showing], []];
       if (sql.includes('WHERE user_id = ? AND request_key = ?')) {
         return [existingReservation ? [existingReservation] : [], []];
@@ -187,6 +188,7 @@ test('release changes an active hold once and removes its Redis cache', async ()
     async rollback() {},
     release() {},
     async execute(sql) {
+      if (sql.startsWith('SET TRANSACTION ISOLATION LEVEL')) return [[], []];
       if (sql.includes('SELECT id FROM event_showings')) return [[{ id: 12 }], []];
       if (sql.includes('SELECT status, expires_at')) return [[{ status: 'ACTIVE', is_expired: 0 }], []];
       if (sql.includes('UPDATE reservations SET status')) {

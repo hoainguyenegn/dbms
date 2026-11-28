@@ -34,7 +34,11 @@ function createPool({ pending = null, existingUser = false, failConsume = false 
     },
     release() { state.releases += 1; },
     async execute(sql, values = []) {
-      if (sql.includes('DELETE FROM registration_otps WHERE expires_at')) return [{ affectedRows: 0 }, []];
+      if (sql.startsWith('SET TRANSACTION ISOLATION LEVEL')) return [[], []];
+      if (sql.includes('DELETE FROM registration_otps WHERE expires_at')) {
+        if (!sql.includes('email = ? OR username = ?')) throw new Error('Expected scoped OTP cleanup');
+        return [{ affectedRows: 0 }, []];
+      }
       if (sql.includes('SELECT id, email, username')) return [state.pending ? [{ ...state.pending, within_cooldown: 0 }] : [], []];
       if (sql.includes('INSERT INTO registration_otps')) {
         const [id, email, username, password_hash, full_name, otp_hash] = values;

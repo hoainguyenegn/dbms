@@ -1,4 +1,6 @@
-CREATE TABLE registration_otps (
+SET NAMES utf8mb4;
+
+CREATE TABLE IF NOT EXISTS registration_otps (
   id CHAR(36) NOT NULL,
   email VARCHAR(254) NOT NULL,
   username VARCHAR(50) NOT NULL,
