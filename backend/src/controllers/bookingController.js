@@ -1,5 +1,6 @@
 import { mysqlPool, redisClient } from '../config/database.js';
-import { cancelBooking, confirmReservation, getBooking, listBookings } from '../services/bookingService.js';
+import { cancelBooking, confirmReservation, getBooking, listBookings, sendBookingEmail } from '../services/bookingService.js';
+import { hasEmailDeliveryConfig, sendBookingTicketsEmail } from '../services/emailService.js';
 import { clearReservationCache } from '../services/reservationService.js';
 
 const asyncRoute = (handler) => (request, response, next) => {
@@ -13,7 +14,15 @@ export const confirm = asyncRoute(async (request, response) => {
   }
   const result = await confirmReservation(mysqlPool, reservationId, request.user.id);
   await clearReservationCache(redisClient, reservationId, request.user.id);
-  return response.status(result.created ? 201 : 200).json({ booking: result.booking });
+  let booking = result.booking;
+  if (result.created && hasEmailDeliveryConfig()) {
+    try {
+      booking = await sendBookingEmail(mysqlPool, booking.id, request.user.id, sendBookingTicketsEmail);
+    } catch {
+      booking = { ...booking, emailStatus: 'FAILED' };
+    }
+  }
+  return response.status(result.created ? 201 : 200).json({ booking });
 });
 
 export const history = asyncRoute(async (request, response) => {
@@ -31,4 +40,15 @@ export const detail = asyncRoute(async (request, response) => {
 
 export const cancel = asyncRoute(async (request, response) => {
   return response.json({ booking: await cancelBooking(mysqlPool, request.params.bookingCode, request.user.id) });
+});
+
+export const sendEmail = asyncRoute(async (request, response) => {
+  if (!hasEmailDeliveryConfig()) {
+    return response.status(503).json({
+      error: 'EMAIL_NOT_CONFIGURED',
+      message: 'Chưa cấu hình SMTP hoặc Resend để gửi email vé điện tử.',
+    });
+  }
+  const booking = await sendBookingEmail(mysqlPool, request.params.bookingCode, request.user.id, sendBookingTicketsEmail);
+  return response.json({ booking });
 });

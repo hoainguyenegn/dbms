@@ -76,6 +76,8 @@ function BookingHistory({ token }) {
   const [details, setDetails] = useState(null)
   const [detailsError, setDetailsError] = useState('')
   const [cancelTarget, setCancelTarget] = useState(null)
+  const [emailBusy, setEmailBusy] = useState(false)
+  const [emailFeedback, setEmailFeedback] = useState('')
   const [busy, setBusy] = useState(false)
   const detailsRequest = useRef(null)
 
@@ -134,11 +136,30 @@ function BookingHistory({ token }) {
     setExpandedCode(bookingCode)
     setDetails(null)
     setDetailsError('')
+    setEmailFeedback('')
     try {
       const data = await apiRequest(`/api/bookings/${encodeURIComponent(bookingCode)}`, { token, signal: controller.signal })
       if (!controller.signal.aborted) setDetails(data.booking)
     } catch (requestError) {
       if (requestError.name !== 'AbortError') setDetailsError(requestError.message)
+    }
+  }
+
+  async function resendBookingEmail(bookingCode) {
+    setEmailBusy(true)
+    setEmailFeedback('')
+    setError('')
+    try {
+      const data = await apiRequest(`/api/bookings/${encodeURIComponent(bookingCode)}/send-email`, {
+        token,
+        method: 'POST',
+      })
+      setDetails(data.booking)
+      setEmailFeedback('Đã gửi email vé điện tử.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setEmailBusy(false)
     }
   }
 
@@ -260,12 +281,20 @@ function BookingHistory({ token }) {
                       <>
                         <div className="detail-head">
                           <div><span className="detail-label">Tổng tiền</span><strong>{formatMoney(details.totalAmountVnd)}</strong></div>
-                          {canCancel && (
-                            <button className="cancel-link" onClick={() => { setError(''); setCancelTarget(booking) }}>
-                              Hủy đơn
-                            </button>
-                          )}
+                          <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+                            {details.status === 'CONFIRMED' && (
+                              <button className="booking-button booking-button-outline" disabled={emailBusy} onClick={() => resendBookingEmail(details.bookingCode)}>
+                                {emailBusy ? 'Đang gửi…' : 'Gửi email vé'}
+                              </button>
+                            )}
+                            {canCancel && (
+                              <button className="cancel-link" onClick={() => { setError(''); setCancelTarget(booking) }}>
+                                Hủy đơn
+                              </button>
+                            )}
+                          </div>
                         </div>
+                        {emailFeedback && <p role="status" style={{ margin: '0 0 12px', color: '#15803d', fontSize: '0.9rem' }}>{emailFeedback}</p>}
                         <div className="line-items">
                           {details.items.map((item) => (
                             <div className="line-item" key={item.ticketTypeId}>

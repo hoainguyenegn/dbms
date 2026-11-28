@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cancelBooking, confirmReservation } from '../src/services/bookingService.js';
+import { cancelBooking, confirmReservation, listBookings, sendBookingEmail } from '../src/services/bookingService.js';
 
 const reservation = {
   id: 'f7e8de3b-bdd9-4ab8-bfaf-a60ff0bf3c73',
@@ -212,4 +212,130 @@ test('cancellation at showing start rolls back without changing the booking', as
   assert.equal(calls.updates, 0);
   assert.equal(calls.commits, 0);
   assert.equal(calls.rollbacks, 1);
+});
+
+test('listBookings uses pool.query for LIMIT/OFFSET and maps email status', async () => {
+  let queriedLimit = false;
+  const pool = {
+    async execute(sql) {
+      if (sql.includes('SELECT COUNT(*)')) return [[{ total: 1 }], []];
+      throw new Error(`execute should not be used for LIMIT/OFFSET: ${sql}`);
+    },
+    async query(sql, params) {
+      if (sql.includes('LIMIT ? OFFSET ?')) {
+        queriedLimit = true;
+        assert.deepEqual(params, [7, 10, 0]);
+        return [[{
+          id: 41,
+          booking_code: 'BK-TEST',
+          status: 'CONFIRMED',
+          email_status: 'SENT',
+          email_sent_at: '2026-10-04T12:01:00.000000Z',
+          booked_at: '2026-10-04T12:00:00.000000Z',
+          cancelled_at: null,
+          event_title: 'Test Event',
+          showing_code: 'SHOW-1',
+          venue_name: 'Hall A',
+          city_code: 'HCM',
+          starts_at: '2026-10-06T12:00:00.000000Z',
+          ticket_count: 2,
+          total_amount_vnd: 300000,
+        }], []];
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+
+  const result = await listBookings(pool, 7, 1, 10);
+  assert.equal(queriedLimit, true);
+  assert.equal(result.total, 1);
+  assert.equal(result.items[0].emailStatus, 'SENT');
+});
+
+test('sendBookingEmail sends electronic tickets and marks booking as SENT', async () => {
+  let emailStatus = 'PENDING';
+  let sentTo = null;
+  const pool = {
+    async execute(sql, params) {
+      if (sql.includes('FROM bookings b') && sql.includes('JOIN users u')) {
+        return [[{ id: 41, status: 'CONFIRMED', email: 'user@example.test' }], []];
+      }
+      if (sql.includes("SET email_status = 'SENT'")) {
+        assert.deepEqual(params, [41]);
+        emailStatus = 'SENT';
+        return [{ affectedRows: 1 }, []];
+      }
+      if (sql.includes('JOIN event_showings')) {
+        return [[{
+          id: 41,
+          booking_code: 'BK-TEST',
+          status: 'CONFIRMED',
+          email_status: emailStatus,
+          email_sent_at: emailStatus === 'SENT' ? '2026-10-04T12:01:00.000000Z' : null,
+          booked_at: '2026-10-04T12:00:00.000000Z',
+          cancelled_at: null,
+          event_title: 'Test Event',
+          showing_code: 'SHOW-1',
+          venue_name: 'Hall A',
+          city_code: 'HCM',
+          starts_at: '2026-10-06T12:00:00.000000Z',
+          ticket_count: 1,
+          total_amount_vnd: 150000,
+        }], []];
+      }
+      if (sql.includes('FROM booking_items bi')) {
+        return [[{ ticket_type_id: 18, type_name: 'Standard', quantity: 1, unit_price_vnd: 150000, subtotal_vnd: 150000 }], []];
+      }
+      if (sql.includes('FROM tickets t')) {
+        return [[{ ticket_code: 'TCK-1', ticket_type_id: 18, ordinal: 1, type_name: 'Standard' }], []];
+      }
+      throw new Error(`Unexpected execute: ${sql}`);
+    },
+  };
+
+  const booking = await sendBookingEmail(pool, 'BK-TEST', 7, async (to, payload) => {
+    sentTo = { to, code: payload.bookingCode };
+  });
+  assert.deepEqual(sentTo, { to: 'user@example.test', code: 'BK-TEST' });
+  assert.equal(booking.emailStatus, 'SENT');
+});
+
+test('sendBookingEmail rejects cancelled bookings and marks FAILED on delivery error', async () => {
+  let markedFailed = false;
+  const cancelledPool = {
+    async execute() { return [[{ id: 41, status: 'CANCELLED', email: 'user@example.test' }], []]; },
+  };
+  await assert.rejects(
+    sendBookingEmail(cancelledPool, 'BK-TEST', 7, async () => {}),
+    { code: 'BOOKING_NOT_CONFIRMED' },
+  );
+
+  const failingPool = {
+    async execute(sql) {
+      if (sql.includes('FROM bookings b') && sql.includes('JOIN users u')) {
+        return [[{ id: 41, status: 'CONFIRMED', email: 'user@example.test' }], []];
+      }
+      if (sql.includes("SET email_status = 'FAILED'")) {
+        markedFailed = true;
+        return [{ affectedRows: 1 }, []];
+      }
+      if (sql.includes('JOIN event_showings')) {
+        return [[{
+          id: 41, booking_code: 'BK-TEST', status: 'CONFIRMED', email_status: 'PENDING', email_sent_at: null,
+          booked_at: '2026-10-04T12:00:00.000000Z', cancelled_at: null, event_title: 'Test Event',
+          showing_code: 'SHOW-1', venue_name: 'Hall A', city_code: 'HCM', starts_at: '2026-10-06T12:00:00.000000Z',
+          ticket_count: 1, total_amount_vnd: 150000,
+        }], []];
+      }
+      if (sql.includes('FROM booking_items bi')) return [[], []];
+      if (sql.includes('FROM tickets t')) return [[], []];
+      throw new Error(`Unexpected execute: ${sql}`);
+    },
+  };
+
+  await assert.rejects(
+    sendBookingEmail(failingPool, 'BK-TEST', 7, async () => { throw new Error('SMTP down'); }),
+    { code: 'EMAIL_DELIVERY_FAILED' },
+  );
+  assert.equal(markedFailed, true);
 });
