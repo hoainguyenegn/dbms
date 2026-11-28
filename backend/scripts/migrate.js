@@ -1,15 +1,27 @@
 import { readFile } from 'node:fs/promises';
 import { mysqlPool } from '../src/config/database.js';
 
+const showingScopeSql = `
+SET @has_old_index = (SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'event_showings' AND index_name = 'uq_showings_code');
+SET @ddl = IF(@has_old_index > 0,
+  'ALTER TABLE event_showings DROP INDEX uq_showings_code, ADD UNIQUE KEY uq_showings_event_code (event_id, showing_code)',
+  'SELECT 1');
+PREPARE scope_migration FROM @ddl;
+EXECUTE scope_migration;
+DEALLOCATE PREPARE scope_migration;
+`;
+
 let connection;
 try {
   connection = await mysqlPool.getConnection();
   // The base schema must already exist. Never replay schema/seed on an existing DB.
-  for (const file of ['002_showing_code_scope.sql', '003_registration_otps.sql']) {
-    const sql = await readFile(new URL(`../../database/mysql/migrations/${file}`, import.meta.url), 'utf8');
-    for (const statement of sql.split(';').map(value => value.trim()).filter(Boolean)) await connection.query(statement);
-    console.log(`Applied ${file}`);
+  for (const statement of showingScopeSql.split(';').map(value => value.trim()).filter(Boolean)) {
+    await connection.query(statement);
   }
+  const initSql = await readFile(new URL('../../database/mysql/migrations/001_init_schema.sql', import.meta.url), 'utf8');
+  const otpTableMatch = initSql.match(/CREATE TABLE IF NOT EXISTS registration_otps[\s\S]*?ENGINE=InnoDB[^;]*;/);
+  if (otpTableMatch) await connection.query(otpTableMatch[0]);
   await connection.query('ALTER TABLE users MODIFY username VARCHAR(254) NOT NULL');
   await connection.query('ALTER TABLE registration_otps MODIFY username VARCHAR(254) NOT NULL');
   const [[column]] = await connection.query("SELECT EXTRA AS extra FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'booking_items' AND COLUMN_NAME = 'subtotal_vnd'");

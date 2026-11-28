@@ -17,8 +17,6 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
       - ./database/mysql/migrations/001_init_schema.sql:/docker-entrypoint-initdb.d/01_init_schema.sql:ro
-      - ./database/mysql/migrations/002_showing_code_scope.sql:/docker-entrypoint-initdb.d/01b_showing_code_scope.sql:ro
-      - ./database/mysql/migrations/003_registration_otps.sql:/docker-entrypoint-initdb.d/01c_registration_otps.sql:ro
       - ./database/mysql/seeds/001_seed_fixture.sql:/docker-entrypoint-initdb.d/02_seed_fixture.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "event_ticketing", "-pevent_ticketing_password"]

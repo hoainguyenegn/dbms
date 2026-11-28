@@ -217,3 +217,31 @@ CREATE TABLE IF NOT EXISTS tickets (
 
   CONSTRAINT chk_tickets_ordinal CHECK (ordinal >= 1)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS registration_otps (
+  id CHAR(36) NOT NULL,
+  email VARCHAR(254) NOT NULL,
+  username VARCHAR(254) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  full_name VARCHAR(100) NOT NULL,
+  otp_hash CHAR(64) NOT NULL,
+  attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  expires_at DATETIME(3) NOT NULL,
+  sent_at DATETIME(3) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_registration_otps_email (email),
+  UNIQUE KEY uq_registration_otps_username (username),
+  KEY idx_registration_otps_expiry (expires_at),
+  CONSTRAINT chk_registration_otps_attempts CHECK (attempts <= 5)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- BR-01: showing codes are unique within an event, not globally (idempotent upgrade for existing DBs).
+SET @has_old_index = (SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'event_showings' AND index_name = 'uq_showings_code');
+SET @ddl = IF(@has_old_index > 0,
+  'ALTER TABLE event_showings DROP INDEX uq_showings_code, ADD UNIQUE KEY uq_showings_event_code (event_id, showing_code)',
+  'SELECT 1');
+PREPARE scope_migration FROM @ddl;
+EXECUTE scope_migration;
+DEALLOCATE PREPARE scope_migration;
