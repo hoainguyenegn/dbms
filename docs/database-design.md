@@ -35,10 +35,10 @@ Hệ thống đặt vé sự kiện **EventBox** là một Web Application phụ
 - **Mã hóa ký tự:** Bảng mã `utf8mb4` kết hợp collation `utf8mb4_unicode_ci` hỗ trợ lưu trữ tiếng Việt có dấu và biểu tượng cảm xúc.
 - **Múi giờ:** Chuẩn hóa toàn bộ thời gian lưu trữ theo chuẩn UTC (`DATETIME(3)`) để đảm bảo tính nhất quán trên mọi môi trường.
 
-### 1.2. Vai trò của Redis 7.0 - Concurrency & TTL Cache
-- **Cơ chế giữ vé tạm thời (Reservation Hold - F04):** Trong các sự kiện "hot", hàng nghìn người dùng có thể cùng lúc chọn vé. Redis thực thi các kịch bản **Lua Script đơn luồng nguyên tử (Atomic)** để kiểm tra và trừ tồn khả dụng trong bộ nhớ RAM cực nhanh mà không gây quá tải cho MySQL.
-- **Hết hạn tự động (Time-To-Live - TTL):** Phiếu giữ vé tạm thời được gán thời gian sống chính xác là **300 giây (5 phút)**. Khi quá hạn, vé tự động được giải phóng cho khách hàng khác mà không làm sai lệch dữ liệu tài chính trong MySQL.
-- **Tính độc lập:** Redis hoạt động như tầng đệm gia tốc. Dữ liệu Redis được phép mất hoặc khởi động lại mà không làm ảnh hưởng đến dữ liệu vé đã chốt đơn trong MySQL.
+### 1.2. Vai trò của Redis 7.0 - Write-Through TTL Cache (F04)
+- **Cơ chế giữ vé tạm thời (Reservation Hold - F04):** MySQL là nguồn chân lý duy nhất (System of Record) thực hiện khóa mức dòng (`SELECT ... FOR UPDATE`) và kiểm tra tồn vé khi tạo phiếu giữ. Sau khi transaction MySQL commit thành công, hệ thống thực thi **Lua Script nguyên tử (`reserve.lua`)** để ghi cache thông tin phiếu giữ (`eventbox:reservation:<id>`) vào Redis kèm `PEXPIRE`.
+- **Hết hạn tự động (Time-To-Live - TTL):** Phiếu giữ vé tạm thời được gán thời gian sống tối đa **300 giây (5 phút)** (và không vượt quá `sales_end_at`). Khi giải phóng hoặc xác nhận đơn, `release.lua` xóa cache sau khi kiểm tra đúng chủ sở hữu `user_id`.
+- **Tính độc lập:** Redis hoạt động như tầng đệm phụ trợ. Dữ liệu Redis được phép mất hoặc khởi động lại mà không làm ảnh hưởng đến trạng thái phiếu giữ hay dữ liệu vé đã chốt đơn trong MySQL.
 
 ---
 
@@ -346,7 +346,7 @@ Chi tiết số lượng vé từng hạng mà phiếu giữ đang tạm chiếm
 | `reservation_id` | `CHAR(36)` | No | | **PK**, **FK** $\to$ `reservations(id)` | Phiếu giữ vé tham chiếu |
 | `ticket_type_id` | `INT UNSIGNED` | No | | **PK**, **FK** $\to$ `ticket_types(id)` | Hạng vé được giữ |
 | `showing_id` | `INT UNSIGNED` | No | | **FK** $\to$ `event_showings(id)` | Suất diễn (đồng bộ với phiếu cha) |
-| `quantity` | `INT UNSIGNED` | No | | `CHECK (quantity >= 1 AND quantity <= 10)` | Số lượng vé giữ (giới hạn tối đa 10 vé/lần) |
+| `quantity` | `INT UNSIGNED` | No | | `CHECK (quantity BETWEEN 1 AND 6)` | Số lượng vé giữ (giới hạn tối đa 6 vé/lần) |
 
 ---
 
@@ -395,6 +395,24 @@ Lưu trữ danh sách vé điện tử thực tế. Mỗi đơn vị vé có m�
 | `issued_at` | `DATETIME(3)` | No | `CURRENT_TIMESTAMP(3)` | | Thời điểm phát hành vé (UTC) |
 
 *Ràng buộc duy nhất ngăn phát hành lặp:* `UNIQUE (booking_id, ticket_type_id, ordinal)`.
+
+---
+
+### 5.10. Bảng `registration_otps` (Mã xác minh OTP đăng ký tài khoản)
+Lưu trữ tạm thời thông tin đăng ký đang chờ xác minh email qua mã OTP 6 chữ số (đã băm HMAC-SHA256) và giới hạn số lần nhập sai.
+
+| Tên cột | Kiểu dữ liệu | Nullable | Mặc định | Khóa / Ràng buộc | Mô tả nghiệp vụ |
+| :--- | :--- | :---: | :---: | :--- | :--- |
+| `id` | `CHAR(36)` | No | | **PK** | Định danh UUID của yêu cầu đăng ký chờ xác minh |
+| `email` | `VARCHAR(254)` | No | | **UNIQUE** | Email đăng ký nhận mã OTP |
+| `username` | `VARCHAR(50)` | No | | **UNIQUE** | Tên đăng nhập đăng ký |
+| `password_hash` | `VARCHAR(255)` | No | | | Chuỗi băm mật khẩu Bcrypt chờ kích hoạt |
+| `full_name` | `VARCHAR(100)` | No | | | Họ tên đầy đủ của người dùng |
+| `otp_hash` | `CHAR(64)` | No | | | Mã OTP đã băm HMAC-SHA256 |
+| `attempts` | `TINYINT UNSIGNED` | No | `0` | `CHECK (attempts <= 5)` | Số lần nhập sai OTP |
+| `expires_at` | `DATETIME(3)` | No | | | Thời điểm hết hạn OTP (+10 phút, UTC) |
+| `sent_at` | `DATETIME(3)` | No | | | Thời điểm gửi OTP gần nhất (kiểm tra cooldown 60s) |
+| `created_at` | `DATETIME(3)` | No | `CURRENT_TIMESTAMP(3)` | | Thời điểm tạo bản ghi (UTC) |
 
 ---
 

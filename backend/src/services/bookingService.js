@@ -2,7 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { BookingError, assertReservationCanBeConfirmed, canCancelBooking } from './bookingPolicy.js';
 
 const bookingSelect = `
-  SELECT b.id, b.booking_code, b.status,
+  SELECT b.id, b.booking_code, b.status, b.email_status,
+         DATE_FORMAT(b.email_sent_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS email_sent_at,
          DATE_FORMAT(b.booked_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS booked_at,
          DATE_FORMAT(b.cancelled_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS cancelled_at,
          e.title AS event_title, s.showing_code, s.venue_name, s.city_code,
@@ -51,6 +52,8 @@ async function readBooking(pool, bookingId, userId) {
     id: booking.id,
     bookingCode: booking.booking_code,
     status: booking.status,
+    emailStatus: booking.email_status ?? 'PENDING',
+    emailSentAt: booking.email_sent_at ?? null,
     bookedAt: booking.booked_at,
     cancelledAt: booking.cancelled_at,
     event: { title: booking.event_title },
@@ -200,7 +203,7 @@ export async function listBookings(pool, userId, page = 1, pageSize = 10) {
   const offset = (page - 1) * pageSize;
   const [[countRow], [rows]] = await Promise.all([
     pool.execute('SELECT COUNT(*) AS total FROM bookings WHERE user_id = ?', [userId]),
-    pool.execute(
+    pool.query(
       `${bookingSelect} WHERE b.user_id = ? ORDER BY b.booked_at DESC, b.id DESC LIMIT ? OFFSET ?`,
       [userId, pageSize, offset],
     ),
@@ -211,6 +214,8 @@ export async function listBookings(pool, userId, page = 1, pageSize = 10) {
       id: booking.id,
       bookingCode: booking.booking_code,
       status: booking.status,
+      emailStatus: booking.email_status ?? 'PENDING',
+      emailSentAt: booking.email_sent_at ?? null,
       bookedAt: booking.booked_at,
       cancelledAt: booking.cancelled_at,
       event: { title: booking.event_title },
@@ -287,4 +292,40 @@ export async function cancelBooking(pool, bookingCode, userId) {
   } finally {
     connection.release();
   }
+}
+
+export async function sendBookingEmail(pool, bookingIdentifier, userId, sendEmailFn) {
+  const byNumericId = /^\d+$/.test(String(bookingIdentifier));
+  const [rows] = await pool.execute(
+    `SELECT b.id, b.status, u.email
+       FROM bookings b
+       JOIN users u ON u.id = b.user_id
+      WHERE b.user_id = ? AND ${byNumericId ? 'b.id = ?' : 'b.booking_code = ?'}
+      LIMIT 1`,
+    [userId, byNumericId ? Number(bookingIdentifier) : bookingIdentifier],
+  );
+  const record = rows[0];
+  if (!record) {
+    throw new BookingError(404, 'BOOKING_NOT_FOUND', 'Không tìm thấy đơn hàng.');
+  }
+  if (record.status !== 'CONFIRMED') {
+    throw new BookingError(409, 'BOOKING_NOT_CONFIRMED', 'Chỉ có thể gửi email cho đơn hàng đã xác nhận.');
+  }
+
+  const booking = await readBooking(pool, record.id, userId);
+  try {
+    await sendEmailFn(record.email, booking);
+    await pool.execute(
+      "UPDATE bookings SET email_status = 'SENT', email_sent_at = UTC_TIMESTAMP(3) WHERE id = ?",
+      [record.id],
+    );
+  } catch (error) {
+    await pool.execute(
+      "UPDATE bookings SET email_status = 'FAILED' WHERE id = ?",
+      [record.id],
+    ).catch(() => {});
+    throw new BookingError(503, error.code || 'EMAIL_DELIVERY_FAILED', error.message || 'Chưa gửi được email vé điện tử.');
+  }
+
+  return readBooking(pool, record.id, userId);
 }
