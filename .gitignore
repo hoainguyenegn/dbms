@@ -29,3 +29,6 @@ tmp/encoding-backups/
 
 # Local connection configuration backups
 tmp/local-config-backups/
+
+# Local database backups before demo seeding
+tmp/demo-backups/

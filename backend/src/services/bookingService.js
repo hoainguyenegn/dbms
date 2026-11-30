@@ -129,7 +129,7 @@ export async function confirmReservation(pool, reservationId, userId) {
     if (existingRows[0]) {
       await connection.commit();
       transactionOpen = false;
-      return { booking: await readBooking(pool, existingRows[0].id, userId), created: false };
+      return { booking: await readBooking(connection, existingRows[0].id, userId), created: false };
     }
 
     const [[clock]] = await connection.query(
@@ -190,7 +190,7 @@ export async function confirmReservation(pool, reservationId, userId) {
 
     await connection.commit();
     transactionOpen = false;
-    return { booking: await readBooking(pool, bookingId, userId), created: true };
+    return { booking: await readBooking(connection, bookingId, userId), created: true };
   } catch (error) {
     if (transactionOpen) await connection.rollback();
     throw error;

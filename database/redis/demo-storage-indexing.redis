@@ -1,0 +1,57 @@
+# ============================================================================
+# Demo Topic: Data Storage & Management + Indexing on Redis 7.0 (NoSQL)
+# Run interactively inside `docker exec -it eventbox-redis redis-cli`
+# Uses isolated prefix `demo:manual:*` so live app keys are untouched.
+# ============================================================================
+
+# --- PART 1: DATA STORAGE & MANAGEMENT (Key-Value / Hash, RAM, TTL) ---
+
+# 1. Store an event record and a temporary reservation hold as Hashes
+HSET demo:manual:event:101 event_code "EVT-DEMO-101" title "Hoa nhac dem" category "MUSIC" city "HCM" status "PUBLISHED"
+HSET demo:manual:res:abc user_id "2" showing_id "1" status "ACTIVE" price_vnd "350000" quantity "2"
+
+# 2. Inspect data structure, internal encoding, and memory footprint in RAM
+HGETALL demo:manual:event:101
+TYPE demo:manual:event:101
+OBJECT ENCODING demo:manual:event:101
+MEMORY USAGE demo:manual:event:101
+
+# 3. Automatic expiration via TTL (300s hold) — MySQL cannot auto-delete rows on TTL without external job
+PEXPIRE demo:manual:res:abc 300000
+PTTL demo:manual:res:abc
+
+# 4. Persistence & RAM stats (RDB/AOF vs InnoDB disk durability)
+INFO memory
+CONFIG GET save
+CONFIG GET appendonly
+
+# 5. Schema-less / No declarative FK or CHECK constraint demo:
+#    Redis accepts invalid negative price and nonexistent showing_id without error!
+HSET demo:manual:res:bad showing_id "99999999" price_vnd "-500" status "ANY_GARBAGE"
+HGETALL demo:manual:res:bad
+
+# --- PART 2: INDEXING IN REDIS CORE (O(1) Key Lookup vs Manual Secondary Index) ---
+
+# 1. Direct Primary Key lookup is O(1)
+HGETALL demo:manual:event:101
+
+# 2. Redis Core has NO automatic secondary B-Tree indexes or SQL WHERE optimizer.
+#    To query by city or category or time range, the app must manually maintain SET / ZSET indexes:
+HSET demo:manual:event:102 event_code "EVT-DEMO-102" title "Kich mua thu" category "THEATER" city "HCM" status "PUBLISHED"
+HSET demo:manual:event:103 event_code "EVT-DEMO-103" title "Rock dem" category "MUSIC" city "HN" status "PUBLISHED"
+
+# Manual secondary indexes (SET for equality, ZSET for range/sort by starts_at epoch)
+SADD demo:manual:idx:city:HCM "101" "102"
+SADD demo:manual:idx:city:HN "103"
+SADD demo:manual:idx:cat:MUSIC "101" "103"
+SADD demo:manual:idx:cat:THEATER "102"
+ZADD demo:manual:idx:starts_at 1796000000 "101" 1796100000 "102" 1796200000 "103"
+
+# Composite filter (city = HCM AND category = MUSIC) via Set Intersection
+SINTER demo:manual:idx:city:HCM demo:manual:idx:cat:MUSIC
+
+# Range + sorted query (starts_at between two timestamps) via Sorted Set
+ZRANGEBYSCORE demo:manual:idx:starts_at 1795900000 1796150000 WITHSCORES
+
+# --- CLEANUP ---
+DEL demo:manual:event:101 demo:manual:event:102 demo:manual:event:103 demo:manual:res:abc demo:manual:res:bad demo:manual:idx:city:HCM demo:manual:idx:city:HN demo:manual:idx:cat:MUSIC demo:manual:idx:cat:THEATER demo:manual:idx:starts_at

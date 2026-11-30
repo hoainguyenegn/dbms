@@ -24,6 +24,7 @@ function createPool({ existingBooking = false, failOnTicket = false } = {}) {
       return [[{ now_utc: '2026-10-04T12:00:00.000000Z' }], []];
     },
     async execute(sql) {
+      if (calls.commits > 0) return pool.execute(sql);
       if (sql.startsWith('SET TRANSACTION')) return [[], []];
       if (sql.includes('SELECT showing_id FROM bookings WHERE booking_code')) return [[{ showing_id: 12 }], []];
       if (sql.includes('SELECT id FROM event_showings WHERE id')) return [[{ id: 12 }], []];

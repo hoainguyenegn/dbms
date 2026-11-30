@@ -27,6 +27,7 @@ function createPool({ capacityRows, existingReservation = null, existingItems = 
     async rollback() { calls.rollbacks += 1; },
     release() { calls.releases += 1; },
     async execute(sql) {
+      if (calls.commits > 0) return pool.execute(sql);
       if (sql.startsWith('SET TRANSACTION')) return [[], []];
       if (sql.includes('SELECT showing_id FROM bookings WHERE booking_code')) return [[{ showing_id: 12 }], []];
       if (sql.includes('SELECT id FROM event_showings WHERE id')) return [[{ id: 12 }], []];

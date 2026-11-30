@@ -225,7 +225,7 @@ export async function createReservation(pool, redisClient, input, userId) {
       }
       await connection.commit();
       transactionOpen = false;
-      return { reservation: await readReservation(pool, existing.id, userId), created: false };
+      return { reservation: await readReservation(connection, existing.id, userId), created: false };
     }
 
     const now = new Date(showing.now_utc);
@@ -311,7 +311,7 @@ export async function createReservation(pool, redisClient, input, userId) {
     }
     await connection.commit();
     transactionOpen = false;
-    response = await readReservation(pool, reservationId, userId);
+    response = await readReservation(connection, reservationId, userId);
   } catch (error) {
     if (transactionOpen) await connection.rollback();
     if (error.code === 'ER_DUP_ENTRY') {
