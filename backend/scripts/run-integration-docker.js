@@ -25,8 +25,18 @@ try {
     const migration = spawnSync(process.execPath, ['scripts/migrate.js'], { cwd, env, stdio: 'inherit' });
     if (migration.status !== 0) throw new Error('Migration test failed.');
   }
-  const result = spawnSync(process.execPath, ['--test', 'test/integration.mysql.test.js'], { cwd, env, stdio: 'inherit' });
-  if (result.status !== 0) process.exitCode = 1;
+  for (const file of ['test/integration.mysql.test.js', 'test/demoDataset.mysql.test.js']) {
+    const result = spawnSync(process.execPath, ['--test', file], { cwd, env, stdio: 'inherit' });
+    if (result.status !== 0) { process.exitCode = 1; break; }
+  }
+
+  if (!process.exitCode) {
+    const evidence = await readFile(new URL('../../database/mysql/queries/assignment-evidence.sql', import.meta.url), 'utf8');
+    const [results] = await connection.query(evidence);
+    const last = results[results.length - 1][0];
+    if (Number(last.confirmed_tickets) !== 3 || Number(last.total_value_vnd) !== 500000) throw new Error('SQL evidence totals differ from the oracle.');
+    console.log('Eight SQL operation/query types executed; known totals: 3 tickets, VND 500000.');
+  }
 } catch (error) {
   console.error('Integration setup failed:', error.code || error.message);
   process.exitCode = 1;

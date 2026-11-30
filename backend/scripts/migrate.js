@@ -5,7 +5,7 @@ let connection;
 try {
   connection = await mysqlPool.getConnection();
   // The base schema must already exist. Never replay schema/seed on an existing DB.
-  for (const file of ['002_showing_code_scope.sql', '003_registration_otps.sql']) {
+  for (const file of ['002_showing_code_scope.sql', '003_registration_otps.sql', '004_catalog_indexes.sql']) {
     const sql = await readFile(new URL(`../../database/mysql/migrations/${file}`, import.meta.url), 'utf8');
     for (const statement of sql.split(';').map(value => value.trim()).filter(Boolean)) await connection.query(statement);
     console.log(`Applied ${file}`);

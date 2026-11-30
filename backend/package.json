@@ -1,7 +1,7 @@
 {
   "name": "backend",
   "version": "1.0.0",
-  "description": "EventBox API — Đồ án môn Cơ sở dữ liệu (DBMS)",
+  "description": "EventBox API \u2014 \u0110\u1ed3 \u00e1n m\u00f4n C\u01a1 s\u1edf d\u1eef li\u1ec7u (DBMS)",
   "main": "src/server.js",
   "scripts": {
     "test": "node --test",
@@ -11,7 +11,10 @@
     "migrate:showing-scope": "node scripts/migrate-showing-scope.js",
     "test:catalog:mysql": "TEST_CATALOG_MYSQL=1 node --test test/event_catalog.mysql.test.js",
     "migrate": "node scripts/migrate.js",
-    "test:integration:docker": "node scripts/run-integration-docker.js"
+    "test:integration:docker": "node scripts/run-integration-docker.js",
+    "seed:demo": "node scripts/seed-demo.js",
+    "demo:storage-indexing": "node scripts/demo-storage-indexing.js",
+    "bench:dbms": "node scripts/bench-dbms.js"
   },
   "keywords": [],
   "author": "",
